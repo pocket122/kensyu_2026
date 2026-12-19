@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<title>宇宙弾幕ゲーム - ランキング対応</title>
+<style>
+    body {
+        margin: 0;
+        overflow: hidden;
+        background: radial-gradient(circle at center, #000015 0%, #000000 80%);
+        font-family: sans-serif;
+        color: white;
+        text-align: center;
+    }
+    #ui {
+        position: absolute;
+        top: 10px;
+        width: 100%;
+        z-index: 10;
+    }
+    #score {
+        font-size: 18px;
+        font-weight: bold;
+    }
+    #ranking {
+        margin-top: 8px;
+        font-size: 14px;
+        display: none; /* 通常は非表示 */
+    }
+    button {
+        padding: 6px 14px;
+        font-size: 14px;
+        margin-top: 5px;
+        cursor: pointer;
+    }
+    canvas {
+        display: block;
+        margin: 0 auto;
+    }
+</style>
+</head>
+<body>
+
+<div id="ui">
+    <div id="score">スコア: 0</div>
+    <button id="startBtn">スタート</button>
+    <div id="ranking"></div>
+</div>
+
+<canvas id="gameCanvas"></canvas>
+
+<script>
+// ===============================
+// 基本設定
+// ===============================
+const canvas = document.getElementById("gameCanvas");
+const ctx = canvas.getContext("2d");
+const scoreEl = document.getElementById("score");
+const startBtn = document.getElementById("startBtn");
+const rankingEl = document.getElementById("ranking");
+
+let W, H;
+function resize() {
+    W = window.innerWidth;
+    H = window.innerHeight;
+    canvas.width = W;
+    canvas.height = H;
+}
+window.addEventListener("resize", resize);
+resize();
+
+// ===============================
+// ゲーム変数
+// ===============================
+let gameRunning = false;
+let score = 0;
+let stars = [];
+let bgStars = [];
+let spawnTimer = 0;
+
+// プレイヤー（弾と同じくらいのサイズ）
+const rocket = {
+    x: W / 2,
+    y: H - 80,
+    radius: 8
+};
+
+// マウス操作
+canvas.addEventListener("mousemove", (e) => {
+    const rect = canvas.getBoundingClientRect();
+    rocket.x = e.clientX - rect.left;
+    rocket.y = e.clientY - rect.top;
+});
+
+// ===============================
+// 背景星生成
+// ===============================
+function createBackgroundStars() {
+    bgStars = [];
+    for (let i = 0; i < 150; i++) {
+        bgStars.push({
+            x: Math.random() * W,
+            y: Math.random() * H,
+            size: Math.random() * 2,
+            speed: 0.2 + Math.random() * 0.5
+        });
+    }
+}
+
+// ===============================
+// ランキング管理
+// ===============================
+function getRanking() {
+    return JSON.parse(localStorage.getItem("spaceRanking") || "[]");
+}
+
+function saveRanking(newScore) {
+    let ranking = getRanking();
+    ranking.push(newScore);
+    ranking.sort((a, b) => b - a);
+    ranking = ranking.slice(0, 5);
+    localStorage.setItem("spaceRanking", JSON.stringify(ranking));
+}
+
+function displayRanking() {
+    const ranking = getRanking();
+    let html = "<strong>🏆 上位5位</strong><br>";
+    if (ranking.length === 0) {
+        html += "まだ記録がありません";
+    } else {
+        ranking.forEach((s, i) => {
+            html += (i + 1) + "位: " + s + "<br>";
+        });
+    }
+    rankingEl.innerHTML = html;
+    rankingEl.style.display = "block";
+}
+
+// ===============================
+// 初期化
+// ===============================
+function resetGame() {
+    score = 0;
+    stars = [];
+    spawnTimer = 0;
+    rocket.x = W / 2;
+    rocket.y = H - 80;
+    scoreEl.textContent = "スコア: 0";
+    rankingEl.style.display = "none"; // ゲーム中は非表示
+}
+
+// ===============================
+// 星生成
+// ===============================
+function spawnStarWave() {
+    const count = 8 + Math.floor(Math.random() * 8);
+    for (let i = 0; i < count; i++) {
+        stars.push({
+            x: Math.random() * W,
+            y: -20,
+            size: 6 + Math.random() * 6,
+            speed: 3 + Math.random() * 5
+        });
+    }
+}
+
+// ===============================
+// 更新処理
+// ===============================
+function update() {
+    spawnTimer++;
+    if (spawnTimer > 5) {
+        spawnStarWave();
+        spawnTimer = 0;
+    }
+
+    bgStars.forEach(s => {
+        s.y += s.speed;
+        if (s.y > H) {
+            s.y = 0;
+            s.x = Math.random() * W;
+        }
+    });
+
+    stars.forEach(s => s.y += s.speed);
+    stars = stars.filter(s => s.y < H + 30);
+
+    // 衝突判定
+    for (let s of stars) {
+        const dx = s.x - rocket.x;
+        const dy = s.y - rocket.y;
+        const dist = Math.sqrt(dx*dx + dy*dy);
+        if (dist < s.size + rocket.radius) {
+            gameOver();
+            return;
+        }
+    }
+
+    score++;
+    scoreEl.textContent = "スコア: " + score;
+}
+
+// ===============================
+// 描画
+// ===============================
+function drawBackground() {
+    ctx.fillStyle = "white";
+    bgStars.forEach(s => ctx.fillRect(s.x, s.y, s.size, s.size));
+}
+
+function drawRocket() {
+    ctx.fillStyle = "cyan";
+    ctx.beginPath();
+    ctx.arc(rocket.x, rocket.y, rocket.radius, 0, Math.PI * 2);
+    ctx.fill();
+}
+
+function drawStars() {
+    ctx.fillStyle = "yellow";
+    stars.forEach(s => {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fill();
+    });
+}
+
+// ===============================
+// ゲームオーバー
+// ===============================
+function gameOver() {
+    gameRunning = false;
+    saveRanking(score);
+    displayRanking(); // ゲームオーバー時のみ表示
+    startBtn.textContent = "もう一度プレイ";
+    startBtn.style.display = "inline-block";
+}
+
+// ===============================
+// メインループ
+// ===============================
+function loop() {
+    if (!gameRunning) return;
+
+    ctx.clearRect(0, 0, W, H);
+
+    update();
+    drawBackground();
+    drawStars();
+    drawRocket();
+
+    requestAnimationFrame(loop);
+}
+
+// ===============================
+// スタート
+// ===============================
+startBtn.addEventListener("click", () => {
+    resetGame();
+    createBackgroundStars();
+    gameRunning = true;
+    startBtn.style.display = "none";
+    loop();
+});
+
+createBackgroundStars();
+
+</script>
+
+</body>
+</html>
+```

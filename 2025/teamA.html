@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ZigZag Flyer - 飛行アクションゲーム</title>
+    <style>
+        /* スタイル定義 */
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #1a1a1a;
+            color: white;
+            font-family: 'Helvetica Neue', Arial, sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            max-width: 95vw;
+            height: 500px;
+            max-height: 80vh;
+            background-color: #000;
+            border: 4px solid #444;
+            box-shadow: 0 0 20px rgba(0,0,0,0.5);
+            overflow: hidden;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        /* UIレイヤー */
+        .overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            background-color: rgba(0, 0, 0, 0.7);
+            z-index: 10;
+        }
+
+        h1 {
+            font-size: 3rem;
+            margin-bottom: 1rem;
+            color: #00ffcc;
+            text-shadow: 0 0 10px #00ffcc;
+        }
+
+        .btn {
+            padding: 15px 40px;
+            font-size: 1.5rem;
+            background-color: #00ffcc;
+            color: #000;
+            border: none;
+            border-radius: 5px;
+            cursor: pointer;
+            font-weight: bold;
+            transition: transform 0.1s, background-color 0.2s;
+        }
+
+        .btn:hover {
+            background-color: #00cca3;
+            transform: scale(1.05);
+        }
+
+        #score-board {
+            position: absolute;
+            top: 20px;
+            right: 20px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #fff;
+            z-index: 5;
+            pointer-events: none;
+        }
+
+        .hidden {
+            display: none !important;
+        }
+
+        p {
+            margin: 10px 0;
+            font-size: 1.1rem;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <div id="score-board">SCORE: 0</div>
+
+        <canvas id="gameCanvas"></canvas>
+
+        <div id="start-screen" class="overlay">
+            <h1>ZIGZAG FLYER</h1>
+            <p>スペースキーで上昇・下降を切り替え！</p>
+            <p>壁に当たらないように進もう</p>
+            <button class="btn" id="start-btn">スタート</button>
+        </div>
+
+        <div id="game-over-screen" class="overlay hidden">
+            <h1 style="color: #ff4444; text-shadow: 0 0 10px #ff4444;">GAME OVER</h1>
+            <p id="final-score">スコア: 0</p>
+            <button class="btn" id="restart-btn">もう一度プレイ</button>
+        </div>
+    </div>
+
+    <script>
+        /**
+         * ゲームロジック
+         */
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreBoard = document.getElementById('score-board');
+        const startScreen = document.getElementById('start-screen');
+        const gameOverScreen = document.getElementById('game-over-screen');
+        const finalScoreText = document.getElementById('final-score');
+        const startBtn = document.getElementById('start-btn');
+        const restartBtn = document.getElementById('restart-btn');
+
+        // 解像度設定
+        canvas.width = 800;
+        canvas.height = 500;
+
+        // ゲーム定数
+        const PLAYER_SIZE = 20;
+        const SPEED_X = 4;        // 右への進行速度
+        const SPEED_Y = 4;        // 上下の移動速度
+        const WALL_WIDTH = 50;    // 壁の厚み
+        const WALL_INTERVAL = 250; // 壁が出る間隔（距離）
+
+        // ゲーム変数
+        let player, walls, score, isGameOver, animationId, direction;
+
+        // 初期化関数
+        function init() {
+            player = {
+                x: 100,
+                y: canvas.height / 2,
+                dirY: -1 // -1: 右上, 1: 右下
+            };
+            walls = [];
+            score = 0;
+            isGameOver = false;
+            direction = -1; // 上向きから開始
+            
+            // 初期の壁を生成（画面外から）
+            for(let i = 1; i <= 3; i++) {
+                createWall(600 + i * WALL_INTERVAL);
+            }
+        }
+
+        // 壁の生成
+        function createWall(xPos) {
+            const minHole = 120; // 最小の隙間
+            const maxHole = 220; // 最大の隙間
+            const holeSize = Math.floor(Math.random() * (maxHole - minHole)) + minHole;
+            const holeY = Math.floor(Math.random() * (canvas.height - holeSize - 60)) + 30;
+
+            walls.push({
+                x: xPos,
+                holeTop: holeY,
+                holeBottom: holeY + holeSize,
+                passed: false
+            });
+        }
+
+        // 入力処理
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') {
+                e.preventDefault(); // ブラウザのスクロール防止
+                if (!isGameOver) {
+                    player.dirY *= -1; // 向き反転
+                }
+            }
+        });
+
+        // ゲームループ
+        function loop() {
+            if (isGameOver) return;
+
+            update();
+            draw();
+
+            animationId = requestAnimationFrame(loop);
+        }
+
+        // 更新処理
+        function update() {
+            // プレイヤー移動
+            player.y += SPEED_Y * player.dirY;
+
+            // 天井と床の衝突
+            if (player.y < 0 || player.y > canvas.height) {
+                endGame();
+            }
+
+            // 壁の移動と判定
+            walls.forEach((wall, index) => {
+                wall.x -= SPEED_X;
+
+                // 衝突判定
+                if (
+                    player.x + PLAYER_SIZE > wall.x && 
+                    player.x < wall.x + WALL_WIDTH
+                ) {
+                    if (player.y < wall.holeTop || player.y > wall.holeBottom) {
+                        endGame();
+                    }
+                }
+
+                // スコア加算
+                if (!wall.passed && wall.x < player.x) {
+                    wall.passed = true;
+                    score += 10;
+                    scoreBoard.innerText = `SCORE: ${score}`;
+                }
+            });
+
+            // 古い壁の削除と新しい壁の追加
+            if (walls[0].x < -WALL_WIDTH) {
+                walls.shift();
+                const lastWallX = walls[walls.length - 1].x;
+                createWall(lastWallX + WALL_INTERVAL);
+            }
+        }
+
+        // 描画処理
+        function draw() {
+            // 背景クリア
+            ctx.fillStyle = '#000';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // グリッド線（スピード感を出す演出）
+            ctx.strokeStyle = '#222';
+            ctx.lineWidth = 1;
+            for(let i = 0; i < canvas.width; i += 50) {
+                let offset = (Date.now() / 10) % 50;
+                ctx.beginPath();
+                ctx.moveTo(i - offset, 0);
+                ctx.lineTo(i - offset, canvas.height);
+                ctx.stroke();
+            }
+
+            // 壁の描画
+            ctx.fillStyle = '#444';
+            walls.forEach(wall => {
+                // 上の壁
+                ctx.fillRect(wall.x, 0, WALL_WIDTH, wall.holeTop);
+                // 下の壁
+                ctx.fillRect(wall.x, wall.holeBottom, WALL_WIDTH, canvas.height - wall.holeBottom);
+                // 壁の縁取り
+                ctx.strokeStyle = '#00ffcc';
+                ctx.strokeRect(wall.x, 0, WALL_WIDTH, wall.holeTop);
+                ctx.strokeRect(wall.x, wall.holeBottom, WALL_WIDTH, canvas.height - wall.holeBottom);
+            });
+
+            // プレイヤーの描画
+            ctx.save();
+            ctx.translate(player.x, player.y);
+            // 進行方向に合わせて少し傾ける
+            ctx.rotate(player.dirY * 0.3);
+            
+            // 本体（ロケット/三角形風）
+            ctx.fillStyle = '#fff';
+            ctx.beginPath();
+            ctx.moveTo(PLAYER_SIZE, 0);
+            ctx.lineTo(-PLAYER_SIZE/2, -PLAYER_SIZE/2);
+            ctx.lineTo(-PLAYER_SIZE/2, PLAYER_SIZE/2);
+            ctx.closePath();
+            ctx.fill();
+            
+            // 後ろの火花演出
+            ctx.fillStyle = player.dirY === -1 ? '#00ffff' : '#ffaa00';
+            ctx.fillRect(-PLAYER_SIZE, -2, 10, 4);
+            
+            ctx.restore();
+        }
+
+        // ゲーム終了
+        function endGame() {
+            isGameOver = true;
+            cancelAnimationFrame(animationId);
+            finalScoreText.innerText = `スコア: ${score}`;
+            gameOverScreen.classList.remove('hidden');
+        }
+
+        // ボタンイベント
+        startBtn.addEventListener('click', () => {
+            startScreen.classList.add('hidden');
+            init();
+            loop();
+        });
+
+        restartBtn.addEventListener('click', () => {
+            gameOverScreen.classList.add('hidden');
+            init();
+            loop();
+        });
+
+        // 初期描画（背景だけ見せておく）
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+    </script>
+</body>
+</html>

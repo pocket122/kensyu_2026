@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>イライラ棒 - Chaos Evolution</title>
+    <style>
+        :root {
+            --bg-color: #050505;
+            --player-color: #00d2ff;
+        }
+
+        body {
+            margin: 0;
+            background-color: #111;
+            color: white;
+            font-family: 'Segoe UI', sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        #game-wrapper {
+            position: relative;
+            border: 4px solid #333;
+            box-shadow: 0 0 50px rgba(0,0,0,0.8);
+        }
+
+        canvas {
+            display: block;
+            background-color: var(--bg-color);
+        }
+
+        .ui-panel {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            background: rgba(0, 0, 0, 0.95);
+            padding: 30px 50px;
+            border-radius: 20px;
+            text-align: center;
+            border: 2px solid #444;
+            backdrop-filter: blur(10px);
+            z-index: 100;
+        }
+
+        button {
+            background: linear-gradient(135deg, #00d2ff, #3a86ff);
+            border: none;
+            color: white;
+            padding: 15px 40px;
+            font-size: 1.2rem;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            transition: all 0.2s;
+            margin-top: 20px;
+        }
+
+        button:hover {
+            transform: scale(1.05);
+            box-shadow: 0 0 20px rgba(0, 210, 255, 0.5);
+        }
+
+        #stats-bar {
+            position: absolute;
+            top: 20px;
+            left: 20px;
+            display: flex;
+            gap: 20px;
+            font-family: 'Courier New', monospace;
+            pointer-events: none;
+        }
+
+        .stat-box {
+            background: rgba(0,0,0,0.7);
+            padding: 5px 15px;
+            border-radius: 10px;
+            border: 1px solid #333;
+            color: var(--player-color);
+            font-size: 1.4rem;
+        }
+
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="game-wrapper">
+        <canvas id="gameCanvas"></canvas>
+        <div id="stats-bar">
+            <div id="level-display" class="stat-box">LEVEL: 0</div>
+            <div id="timer" class="stat-box">TIME: 0.00</div>
+        </div>
+
+        <div id="start-screen" class="ui-panel">
+            <h1 style="color: var(--player-color);">Chaos Evolution</h1>
+            <p>【LEVEL 5以降】 道が動き始めます<br>障害物は2レベル毎に増加！</p>
+            <button onclick="prepareGame()">ゲーム開始</button>
+        </div>
+
+        <div id="result-screen" class="ui-panel hidden">
+            <h1 id="result-status">GOAL!</h1>
+            <p id="result-time" style="font-size: 1.8rem; font-weight: bold;"></p>
+            <button onclick="prepareGame()">NEXT LEVEL</button>
+            <p style="margin-top:10px; font-size:0.8rem; color:#888;">[R] キーでリトライ</p>
+        </div>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const wrapper = document.getElementById('game-wrapper');
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    const timerDisplay = document.getElementById('timer');
+    const levelDisplay = document.getElementById('level-display');
+    const startScreen = document.getElementById('start-screen');
+    const resultScreen = document.getElementById('result-screen');
+
+    const WIDTH = 900;
+    const HEIGHT = 600;
+    canvas.width = WIDTH;
+    canvas.height = HEIGHT;
+
+    let gameState = 'MENU'; 
+    let startTime = 0;
+    let finalTime = 0;
+    let goalCount = 0;
+
+    const player = { x: -100, y: -100, drawRadius: 7, hitRadius: 3.5 };
+    let pathPoints = [];
+    let obstacles = [];
+    let startPoint = { x: 80, y: 300, r: 40 };
+    let goalPoint = { x: 820, y: 300, r: 40 };
+
+    function prepareGame() {
+        startScreen.classList.add('hidden');
+        resultScreen.classList.add('hidden');
+        wrapper.style.cursor = 'crosshair';
+        
+        generateLevel();
+        
+        levelDisplay.innerText = `LEVEL: ${goalCount}`;
+        player.x = -100;
+        player.y = -100;
+        gameState = 'IDLE';
+        startTime = 0;
+        timerDisplay.innerText = "TIME: 0.00";
+    }
+
+    function generateLevel() {
+        pathPoints = []; 
+        obstacles = [];
+        
+        const segments = goalCount + 1;
+        const obstacleCount = Math.floor(goalCount / 2); // 2レベルごとに1つ
+        const movingPathCount = Math.floor(goalCount / 5); // 5レベルごとに1つ
+        
+        const step = (WIDTH - 160) / segments;
+        let curX = startPoint.x, curY = startPoint.y;
+
+        // 起点
+        pathPoints.push({ x: curX, y: curY, cp1x: curX, cp1y: curY, cp2x: curX, cp2y: curY, w: 70, isMoving: false });
+        
+        // 道の生成
+        for (let i = 1; i <= segments; i++) {
+            let nextX = curX + step;
+            let nextY = 150 + Math.random() * (HEIGHT - 300);
+            
+            if (i === segments) {
+                nextX = goalPoint.x;
+                nextY = goalPoint.y;
+            }
+            
+            pathPoints.push({
+                x: nextX, y: nextY, 
+                cp1x: curX + step / 2, cp1y: curY,
+                cp2x: nextX - step / 2, cp2y: nextY, 
+                baseY: nextY,
+                w: 50 + Math.random() * 20,
+                isMoving: false,
+                moveOffset: Math.random() * Math.PI * 2
+            });
+            curX = nextX; curY = nextY;
+        }
+
+        // 動く道をランダムに割り当てる
+        let moveCandidates = Array.from({length: pathPoints.length - 2}, (_, i) => i + 1);
+        for (let i = 0; i < movingPathCount && moveCandidates.length > 0; i++) {
+            const idx = Math.floor(Math.random() * moveCandidates.length);
+            const pathIdx = moveCandidates.splice(idx, 1)[0];
+            pathPoints[pathIdx].isMoving = true;
+        }
+
+        // 障害物の配置
+        for (let i = 0; i < obstacleCount; i++) {
+            const randX = 180 + Math.random() * (WIDTH - 360);
+            const randY = 150 + Math.random() * (HEIGHT - 300);
+            
+            obstacles.push({
+                x: randX, y: randY, 
+                r: 15 + Math.random() * 8,
+                amp: 50 + Math.random() * 60, 
+                speed: 0.002 + Math.random() * 0.002,
+                offset: Math.random() * 10, 
+                moveType: Math.floor(Math.random() * 3)
+            });
+        }
+    }
+
+    window.addEventListener('mousemove', (e) => {
+        if (gameState === 'MENU' || gameState === 'END') return;
+        const rect = canvas.getBoundingClientRect();
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+
+        if (gameState === 'IDLE') {
+            const dist = Math.hypot(mx - startPoint.x, my - startPoint.y);
+            if (dist < startPoint.r) {
+                player.x = mx; player.y = my;
+                wrapper.style.cursor = 'none';
+            } else if (player.x > 0) {
+                gameState = 'PLAYING';
+                startTime = Date.now();
+                player.x = mx; player.y = my;
+            }
+        } else if (gameState === 'PLAYING') {
+            player.x = mx; player.y = my;
+        }
+    });
+
+    function update() {
+        if (gameState === 'MENU' || gameState === 'END') return;
+        
+        const now = Date.now();
+        // 道の動きを更新
+        pathPoints.forEach(p => {
+            if (p.isMoving) {
+                p.y = p.baseY + Math.sin(now * 0.002 + p.moveOffset) * 80;
+                // ベジェ曲線の制御点も同期
+                p.cp2y = p.y;
+            }
+        });
+
+        if (gameState === 'PLAYING') {
+            finalTime = (now - startTime) / 1000;
+            timerDisplay.innerText = `TIME: ${finalTime.toFixed(2)}`;
+        }
+    }
+
+    function draw() {
+        if (gameState === 'MENU') return;
+        ctx.fillStyle = "#050505";
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+        // 道の描画
+        ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+        for (let i = 1; i < pathPoints.length; i++) {
+            const p = pathPoints[i];
+            const prev = pathPoints[i-1];
+            ctx.beginPath(); ctx.moveTo(prev.x, prev.y);
+            ctx.lineWidth = p.w;
+            // 動く道は青っぽく光らせる
+            ctx.strokeStyle = p.isMoving ? "#3498db" : "#ffffff";
+            ctx.bezierCurveTo(p.cp1x, p.cp1y, p.cp2x, p.cp2y, p.x, p.y);
+            ctx.stroke();
+        }
+
+        ctx.fillStyle = "#2ecc71";
+        ctx.beginPath(); ctx.arc(startPoint.x, startPoint.y, startPoint.r, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = "#f1c40f";
+        ctx.beginPath(); ctx.arc(goalPoint.x, goalPoint.y, goalPoint.r, 0, Math.PI*2); ctx.fill();
+
+        // 障害物の描画
+        ctx.fillStyle = "#e74c3c";
+        const now = Date.now();
+        obstacles.forEach(ob => {
+            let ox = ob.x, oy = ob.y;
+            const t = now * ob.speed + ob.offset;
+            if (ob.moveType === 0) oy += Math.sin(t) * ob.amp;
+            else if (ob.moveType === 1) ox += Math.sin(t) * ob.amp;
+            else if (ob.moveType === 2) { ox += Math.cos(t) * ob.amp * 0.7; oy += Math.sin(t) * ob.amp * 0.7; }
+            ctx.beginPath(); ctx.arc(ox, oy, ob.r, 0, Math.PI*2); ctx.fill();
+        });
+
+        if (gameState === 'PLAYING') checkCollision();
+
+        if (player.x > 0) {
+            ctx.save();
+            ctx.shadowBlur = 15; ctx.shadowColor = "#00d2ff";
+            ctx.fillStyle = "#00d2ff";
+            ctx.beginPath(); ctx.arc(player.x, player.y, player.drawRadius, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = "#fff";
+            ctx.beginPath(); ctx.arc(player.x, player.y, player.drawRadius * 0.4, 0, Math.PI * 2); ctx.fill();
+            ctx.restore();
+        }
+    }
+
+    function checkCollision() {
+        const checkPoints = [{x: player.x, y: player.y}];
+        for (let p of checkPoints) {
+            if (p.x < 0 || p.x > WIDTH || p.y < 0 || p.y > HEIGHT) { endGame(false); return; }
+            const imgData = ctx.getImageData(p.x, p.y, 1, 1).data;
+            const r = imgData[0], g = imgData[1], b = imgData[2];
+            const isBlack = (r < 30 && g < 30 && b < 30);
+            const isRed = (r > 200 && g < 100 && b < 100);
+            if (isRed || isBlack) {
+                const dS = Math.hypot(p.x - startPoint.x, p.y - startPoint.y);
+                const dG = Math.hypot(p.x - goalPoint.x, p.y - goalPoint.y);
+                if (dS > startPoint.r && dG > goalPoint.r) { endGame(false); return; }
+            }
+        }
+        if (Math.hypot(player.x - goalPoint.x, player.y - goalPoint.y) < 20) {
+            goalCount++;
+            endGame(true);
+        }
+    }
+
+    function endGame(win) {
+        gameState = 'END';
+        wrapper.style.cursor = 'auto';
+        resultScreen.classList.remove('hidden');
+        const st = document.getElementById('result-status');
+        if (win) {
+            st.innerText = "LEVEL CLEAR!"; st.style.color = "#2ecc71";
+            document.getElementById('result-time').innerText = `${finalTime.toFixed(2)} SEC (Total: ${goalCount})`;
+        } else {
+            st.innerText = "GAME OVER"; st.style.color = "#e74c3c";
+            document.getElementById('result-time').innerText = `LEVEL ${goalCount} 接触！`;
+        }
+    }
+
+    window.addEventListener('keydown', (e) => { 
+        if (e.code === 'KeyR') prepareGame();
+    });
+
+    function loop() { update(); draw(); requestAnimationFrame(loop); }
+    loop();
+</script>
+</body>
+</html>

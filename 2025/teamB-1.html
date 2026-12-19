@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BOMB ACTION - Wide Field</title>
+    <style>
+        :root {
+            --bg-color: #2c3e50;
+        }
+        body {
+            margin: 0;
+            background-color: var(--bg-color);
+            color: white;
+            font-family: sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            overflow: hidden;
+        }
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 30px rgba(0,0,0,0.7);
+            border: 6px solid #34495e;
+            border-radius: 8px;
+        }
+        canvas {
+            display: block;
+            background-color: #27ae60;
+        }
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: rgba(0,0,0,0.8);
+            z-index: 10;
+            text-align: center;
+        }
+        .hud {
+            position: absolute;
+            top: -45px;
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            font-size: 1.2rem;
+            font-weight: bold;
+        }
+        button {
+            padding: 15px 50px;
+            font-size: 1.5rem;
+            font-weight: bold;
+            cursor: pointer;
+            background: #e67e22;
+            border: none;
+            color: white;
+            border-radius: 50px;
+            box-shadow: 0 4px #d35400;
+        }
+        button:hover { background: #d35400; }
+        .hidden { display: none !important; }
+        .title { font-size: 3rem; margin-bottom: 20px; color: #f1c40f; }
+        .controls-panel {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 15px;
+            border-radius: 10px;
+            margin-bottom: 25px;
+        }
+        .control-item { margin: 5px 0; font-size: 0.9rem; display: flex; justify-content: space-between; width: 220px; }
+        .key { background: #ecf0f1; color: #2c3e50; padding: 2px 6px; border-radius: 4px; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div id="game-container">
+        <div class="hud">
+            <div>SCORE: <span id="score-val">0</span></div>
+            <div>ENEMY: <span id="enemy-val">0</span></div>
+        </div>
+        <canvas id="gameCanvas"></canvas>
+        <div id="ui-layer">
+            <div id="start-screen">
+                <div class="title">BOMB ACTION</div>
+                <div class="controls-panel">
+                    <h3>【 操作説明 】</h3>
+                    <div class="control-item"><span>移動</span><span><span class="key">WASD</span> / <span class="key">方向キー</span></span></div>
+                    <div class="control-item"><span>爆弾</span><span><span class="key">Space</span> / <span class="key">クリック</span></span></div>
+                </div>
+                <button onclick="startGame()">ゲーム開始</button>
+            </div>
+            <div id="game-over-screen" class="hidden">
+                <div id="result-msg" style="font-size:2rem; margin-bottom:20px;">GAME OVER</div>
+                <div style="margin-bottom:20px;">最終スコア: <span id="final-score">0</span></div>
+                <button onclick="startGame()">もう一度プレイ</button>
+            </div>
+        </div>
+    </div>
+<script>
+/** * CONFIG: フィールドを広く調整
+ */
+const TILE_SIZE = 32;     // 1マスのサイズを少し小さく
+const GRID_WIDTH = 19;    // 横19マス
+const GRID_HEIGHT = 19;   // 縦19マス
+const ENEMY_COUNT = 10;   // エネミーを増量
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+canvas.width = TILE_SIZE * GRID_WIDTH;
+canvas.height = TILE_SIZE * GRID_HEIGHT;
+
+const TYPES = { EMPTY: 0, WALL: 1, BLOCK: 2 };
+let gameState = 'START', grid = [], player = { x: 1, y: 1, dir: {x:0, y:1} }, enemies = [], bombs = [], explosions = [], score = 0, keys = {};
+
+function initMap() {
+    grid = [];
+    for (let y = 0; y < GRID_HEIGHT; y++) {
+        grid[y] = [];
+        for (let x = 0; x < GRID_WIDTH; x++) {
+            // 外壁と等間隔の柱
+            if (x === 0 || x === GRID_WIDTH - 1 || y === 0 || y === GRID_HEIGHT - 1 || (x % 2 === 0 && y % 2 === 0)) {
+                grid[y][x] = TYPES.WALL;
+            } 
+            // 壊せるブロックの配置
+            else if (Math.random() > 0.65 && !(x < 3 && y < 3)) {
+                grid[y][x] = TYPES.BLOCK;
+            } else {
+                grid[y][x] = TYPES.EMPTY;
+            }
+        }
+    }
+}
+
+function startGame() {
+    score = 0;
+    player = { x: 1, y: 1, dir: {x:0, y:1} };
+    bombs = [];
+    explosions = [];
+    initMap();
+    spawnEnemies(ENEMY_COUNT);
+    document.getElementById('ui-layer').classList.add('hidden');
+    document.getElementById('start-screen').classList.add('hidden');
+    document.getElementById('game-over-screen').classList.add('hidden');
+    gameState = 'PLAYING';
+    requestAnimationFrame(update);
+}
+
+function spawnEnemies(count) {
+    enemies = [];
+    while(enemies.length < count) {
+        let ex = Math.floor(Math.random() * (GRID_WIDTH - 2)) + 1;
+        let ey = Math.floor(Math.random() * (GRID_HEIGHT - 2)) + 1;
+        // プレイヤーから離れた場所にスポーン
+        if (grid[ey][ex] === TYPES.EMPTY && (ex > 5 || ey > 5)) {
+            enemies.push({ x: ex, y: ey, moveTimer: 0 });
+        }
+    }
+}
+
+window.addEventListener('keydown', e => { keys[e.code] = true; });
+window.addEventListener('keyup', e => { 
+    keys[e.code] = false; 
+    if(e.code === 'Space' && gameState === 'PLAYING') placeBomb(); 
+});
+canvas.addEventListener('mousedown', () => { if(gameState === 'PLAYING') placeBomb(); });
+
+function update() {
+    if (gameState !== 'PLAYING') return;
+    
+    // 移動速度調整
+    const speed = 0.15;
+    let nx = player.x, ny = player.y;
+    if (keys['ArrowUp'] || keys['KeyW']) { ny -= speed; player.dir = {x:0, y:-1}; }
+    if (keys['ArrowDown'] || keys['KeyS']) { ny += speed; player.dir = {x:0, y:1}; }
+    if (keys['ArrowLeft'] || keys['KeyA']) { nx -= speed; player.dir = {x:-1, y:0}; }
+    if (keys['ArrowRight'] || keys['KeyD']) { nx += speed; player.dir = {x:1, y:0}; }
+    
+    if (canMove(nx, ny)) { player.x = nx; player.y = ny; }
+
+    // 爆弾・爆発
+    bombs.forEach((b, i) => { if(--b.timer <= 0) { explode(b.x, b.y); bombs.splice(i, 1); } });
+    explosions = explosions.filter(e => e.timer-- > 0);
+
+    // エネミーAI
+    enemies.forEach(en => {
+        if(--en.moveTimer <= 0) {
+            const d = [{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}][Math.floor(Math.random()*4)];
+            if(grid[en.y+d.y][en.x+d.x]===TYPES.EMPTY) { en.x+=d.x; en.y+=d.y; }
+            en.moveTimer = 30 + Math.random() * 20;
+        }
+    });
+
+    checkCollisions();
+    draw();
+
+    document.getElementById('score-val').innerText = score;
+    document.getElementById('enemy-val').innerText = enemies.length;
+    if (enemies.length === 0) endGame("MISSION CLEAR!");
+    
+    requestAnimationFrame(update);
+}
+
+function canMove(x, y) {
+    const p = 0.38; // 当たり判定の大きさ
+    const pts = [{x:x-p,y:y-p},{x:x+p,y:y-p},{x:x-p,y:y+p},{x:x+p,y:y+p}];
+    return pts.every(pt => grid[Math.round(pt.y)][Math.round(pt.x)] === TYPES.EMPTY);
+}
+
+function placeBomb() {
+    const bx = Math.round(player.x), by = Math.round(player.y);
+    if (!bombs.some(b => b.x === bx && b.y === by)) bombs.push({ x: bx, y: by, timer: 90 });
+}
+
+function explode(x, y) {
+    const range = 2;
+    [{x:0,y:0},{x:1,y:0},{x:-1,y:0},{x:0,y:1},{x:0,y:-1}].forEach(d => {
+        for(let i=(d.x===0 && d.y===0?0:1); i<=range; i++) {
+            const ex = x+d.x*i, ey = y+d.y*i;
+            if(grid[ey][ex]===TYPES.WALL) break;
+            explosions.push({x:ex, y:ey, timer:20});
+            if(grid[ey][ex]===TYPES.BLOCK) { grid[ey][ex]=TYPES.EMPTY; score+=10; break; }
+        }
+    });
+}
+
+function checkCollisions() {
+    enemies.forEach(en => { if(Math.hypot(en.x-player.x, en.y-player.y) < 0.7) endGame("GAME OVER"); });
+    explosions.forEach(ex => {
+        if(Math.round(player.x)===ex.x && Math.round(player.y)===ex.y) endGame("自爆！");
+        enemies.forEach((en, i) => { if(en.x===ex.x && en.y===ex.y) { enemies.splice(i,1); score+=100; } });
+    });
+}
+
+function endGame(m) {
+    gameState = 'GAMEOVER';
+    document.getElementById('final-score').innerText = score;
+    document.getElementById('result-msg').innerText = m;
+    document.getElementById('ui-layer').classList.remove('hidden');
+    document.getElementById('game-over-screen').classList.remove('hidden');
+}
+
+function draw() {
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    for(let y=0; y<GRID_HEIGHT; y++) {
+        for(let x=0; x<GRID_WIDTH; x++) {
+            if(grid[y][x]===TYPES.WALL) {
+                ctx.fillStyle='#7f8c8d'; ctx.fillRect(x*TILE_SIZE,y*TILE_SIZE,TILE_SIZE,TILE_SIZE);
+                ctx.strokeStyle='#2c3e50'; ctx.strokeRect(x*TILE_SIZE,y*TILE_SIZE,TILE_SIZE,TILE_SIZE);
+            } else if(grid[y][x]===TYPES.BLOCK) {
+                ctx.fillStyle='#bdc3c7'; ctx.fillRect(x*TILE_SIZE+2,y*TILE_SIZE+2,TILE_SIZE-4,TILE_SIZE-4);
+            }
+        }
+    }
+    bombs.forEach(b => {
+        ctx.fillStyle='#34495e'; ctx.beginPath();
+        ctx.arc(b.x*TILE_SIZE+TILE_SIZE/2, b.y*TILE_SIZE+TILE_SIZE/2, TILE_SIZE/2.5, 0, Math.PI*2);
+        ctx.fill();
+    });
+    explosions.forEach(e => {
+        ctx.fillStyle='rgba(231,76,60,0.7)';
+        ctx.fillRect(e.x*TILE_SIZE,e.y*TILE_SIZE,TILE_SIZE,TILE_SIZE);
+    });
+    enemies.forEach(en => {
+        ctx.fillStyle='#e74c3c';
+        ctx.fillRect(en.x*TILE_SIZE+4,en.y*TILE_SIZE+4,TILE_SIZE-8,TILE_SIZE-8);
+        ctx.fillStyle='white';
+        ctx.fillRect(en.x*TILE_SIZE+8,en.y*TILE_SIZE+10,4,4);
+        ctx.fillRect(en.x*TILE_SIZE+20,en.y*TILE_SIZE+10,4,4);
+    });
+    ctx.fillStyle='#3498db'; ctx.beginPath();
+    ctx.arc(player.x*TILE_SIZE+TILE_SIZE/2, player.y*TILE_SIZE+TILE_SIZE/2, TILE_SIZE/2.5, 0, Math.PI*2);
+    ctx.fill();
+    ctx.fillStyle='white'; ctx.beginPath();
+    ctx.arc(player.x*TILE_SIZE+TILE_SIZE/2 + player.dir.x*6, player.y*TILE_SIZE+TILE_SIZE/2 + player.dir.y*6, 3, 0, Math.PI*2);
+    ctx.fill();
+}
+
+initMap(); draw();
+</script>
+</body>
+</html>

@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>メガネランナー - Super High Jump Edition</title>
+    <style>
+        :root {
+            --bg-top: #0f172a;
+            --bg-bottom: #1e293b;
+            --accent: #38bdf8;
+            --danger: #f43f5e;
+            --text: #f8fafc;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #020617;
+            font-family: 'Outfit', system-ui, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            position: relative;
+            width: 800px;
+            height: 400px;
+            background: linear-gradient(to bottom, var(--bg-top), var(--bg-bottom));
+            box-shadow: 0 0 100px rgba(56, 189, 248, 0.2);
+            border-radius: 24px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        canvas { display: block; }
+
+        /* UI Layer */
+        .ui-layer {
+            position: absolute;
+            inset: 0;
+            pointer-events: none;
+            z-index: 10;
+            padding: 30px;
+        }
+
+        .stats {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+        }
+
+        .score-val {
+            font-size: 36px;
+            font-weight: 900;
+            color: var(--text);
+            font-variant-numeric: tabular-nums;
+            text-shadow: 0 4px 12px rgba(0,0,0,0.5);
+        }
+
+        .jump-ui { text-align: right; }
+        .jump-label { font-size: 11px; color: var(--accent); letter-spacing: 2px; margin-bottom: 6px; font-weight: bold; }
+        .jump-gauge-container {
+            width: 160px;
+            height: 6px;
+            background: rgba(255,255,255,0.05);
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.1);
+        }
+
+        #jump-fill {
+            width: 0%;
+            height: 100%;
+            background: var(--accent);
+            box-shadow: 0 0 15px var(--accent);
+        }
+
+        /* Overlays */
+        .overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(2, 6, 23, 0.9);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 100;
+            backdrop-filter: blur(12px);
+        }
+
+        h1 {
+            font-size: 64px;
+            margin: 0;
+            color: var(--text);
+            letter-spacing: -2px;
+            font-weight: 900;
+        }
+
+        h1 span { color: var(--accent); }
+
+        .btn {
+            padding: 20px 50px;
+            font-size: 20px;
+            font-weight: 800;
+            background: var(--accent);
+            color: #000;
+            border: none;
+            border-radius: 12px;
+            cursor: pointer;
+            transition: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+            margin-top: 30px;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .btn:hover { transform: translateY(-4px); box-shadow: 0 12px 24px rgba(56, 189, 248, 0.4); }
+
+        .tips {
+            margin-top: 40px;
+            color: rgba(255,255,255,0.4);
+            font-size: 14px;
+            text-align: center;
+            line-height: 1.6;
+        }
+
+        #game-over-ui { display: none; }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="ui-layer">
+        <div class="stats">
+            <div class="score-val" id="score">0</div>
+            <div class="jump-ui">
+                <div class="jump-label">SUPER JUMP READY</div>
+                <div class="jump-gauge-container"><div id="jump-fill"></div></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="start-ui" class="overlay">
+        <h1>MEGANE<span>RUNNER</span></h1>
+        <button class="btn" onclick="startGame()">System Start</button>
+        <div class="tips">
+            [SPACE] HOLD: SUPER HIGH JUMP<br>
+            一度のジャンプで中段エリアへ到達可能。
+        </div>
+    </div>
+
+    <div id="game-over-ui" class="overlay">
+        <h1 style="color: var(--danger);">CRASH DETECTED</h1>
+        <div class="score-val" style="margin-top: 10px; font-size: 24px;">RECORD: <span id="final-score">0</span>m</div>
+        <button class="btn" onclick="startGame()">Reboot Run</button>
+    </div>
+
+    <canvas id="gameCanvas"></canvas>
+</div>
+
+<script>
+/**
+ * Professional Game Logic - Super High Jump Edition
+ */
+
+const canvas = document.getElementById('gameCanvas');
+const ctx = canvas.getContext('2d');
+const jumpFill = document.getElementById('jump-fill');
+const scoreEl = document.getElementById('score');
+
+const WIDTH = 800;
+const HEIGHT = 400;
+const GROUND_Y = 350;
+const MID_Y = 180; // 中段の高さ
+
+// 物理パラメータ：スーパーハイジャンプ用に再設計
+const GRAVITY = 0.75;          // 滞空時間を出すために少し重力を弱める
+const MAX_JUMP_MS = 300;       
+const BASE_JUMP_FORCE = -15.5; // 初動をさらに強化（これだけで中段付近まで届く）
+const HOLD_JUMP_FORCE = -0.9;  // 長押し時の追加ブースト
+
+canvas.width = WIDTH;
+canvas.height = HEIGHT;
+
+let game = {
+    active: false,
+    speed: 7,
+    frame: 0,
+    score: 0,
+    obstacles: [],
+    platforms: [],
+    keys: {}
+};
+
+class Player {
+    constructor() {
+        this.w = 30;
+        this.h = 54;
+        this.x = 120;
+        this.y = GROUND_Y - this.h;
+        this.vy = 0;
+        this.isGrounded = true;
+        this.isJumping = false;
+        this.jumpTime = 0;
+    }
+
+    update() {
+        this.vy += GRAVITY;
+        this.y += this.vy;
+
+        let grounded = false;
+
+        // 地面着地
+        if (this.y + this.h > GROUND_Y) {
+            this.y = GROUND_Y - this.h;
+            this.vy = 0;
+            grounded = true;
+        }
+
+        // 中段足場着地判定（落下中のみ）
+        if (this.vy > 0) {
+            game.platforms.forEach(p => {
+                if (this.x + this.w > p.x && this.x < p.x + p.w) {
+                    if (this.y + this.h >= p.y && this.y + this.h <= p.y + 20) {
+                        this.y = p.y - this.h;
+                        this.vy = 0;
+                        grounded = true;
+                    }
+                }
+            });
+        }
+
+        this.isGrounded = grounded;
+
+        // スーパーハイジャンプ入力
+        if (game.keys['Space']) {
+            if (this.isGrounded && !this.isJumping) {
+                this.vy = BASE_JUMP_FORCE;
+                this.isJumping = true;
+                this.jumpTime = 0;
+            } else if (this.isJumping && this.jumpTime < MAX_JUMP_MS) {
+                this.vy += HOLD_JUMP_FORCE;
+                this.jumpTime += 16.6;
+            }
+        } else {
+            if (this.isJumping) this.isJumping = false;
+        }
+
+        if (this.isGrounded) {
+            this.isJumping = false;
+            this.jumpTime = 0;
+        }
+
+        // ゲージ表示：ジャンプ中のブースト残量
+        const gaugeWidth = this.isJumping ? Math.max(0, 100 - (this.jumpTime / MAX_JUMP_MS) * 100) : 0;
+        jumpFill.style.width = (this.isJumping ? gaugeWidth : 100) + '%';
+        jumpFill.style.opacity = this.isGrounded ? '0.3' : '1';
+    }
+
+    draw() {
+        ctx.save();
+        ctx.translate(this.x, this.y);
+        
+        const walk = Math.sin(game.frame * 0.2) * 18;
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.lineCap = 'round';
+
+        // 頭とメガネ
+        ctx.beginPath();
+        ctx.arc(15, 8, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        
+        // メガネ（ネオン）
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(10, 7, 4, 3);
+        ctx.strokeRect(16, 7, 4, 3);
+        
+        // 胴体
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.moveTo(15, 16); ctx.lineTo(15, 38);
+        ctx.stroke();
+
+        // 足
+        ctx.beginPath();
+        if (!this.isGrounded) {
+            ctx.moveTo(15, 38); ctx.lineTo(5, 48);
+            ctx.moveTo(15, 38); ctx.lineTo(25, 44);
+        } else {
+            ctx.moveTo(15, 38); ctx.lineTo(15 + walk, 54);
+            ctx.moveTo(15, 38); ctx.lineTo(15 - walk, 54);
+        }
+        ctx.stroke();
+        ctx.restore();
+    }
+}
+
+class Obstacle {
+    constructor(type, x, y, w, h) {
+        this.type = type;
+        this.x = x; this.y = y; this.w = w; this.h = h;
+    }
+    update() { this.x -= game.speed; }
+    draw() {
+        ctx.shadowBlur = 0;
+        if (this.type === 'spike') {
+            ctx.fillStyle = '#f43f5e';
+            ctx.beginPath();
+            ctx.moveTo(this.x, this.y + this.h);
+            ctx.lineTo(this.x + this.w/2, this.y);
+            ctx.lineTo(this.x + this.w, this.y + this.h);
+            ctx.fill();
+        } else {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(this.x, this.y, this.w, this.h);
+            ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+            ctx.strokeRect(this.x+2, this.y+2, this.w-4, this.h-4);
+        }
+    }
+}
+
+class Platform {
+    constructor(x, w) {
+        this.x = x; this.y = MID_Y; this.w = w; this.h = 10;
+    }
+    update() { this.x -= game.speed; }
+    draw() {
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(this.x, this.y, this.w, this.h);
+        ctx.fillStyle = '#38bdf8';
+        ctx.fillRect(this.x, this.y, this.w, 2);
+    }
+}
+
+let player = new Player();
+
+function spawnLogic() {
+    if (game.frame % 85 === 0) {
+        const r = Math.random();
+        if (r < 0.2) {
+            // 超高層ビル型障害物（中段へ逃げるのがベスト）
+            game.obstacles.push(new Obstacle('wall', WIDTH, GROUND_Y - 160, 40, 160));
+            game.platforms.push(new Platform(WIDTH - 50, 200));
+        } else if (r < 0.45) {
+            // 中段エリアを塞ぐトゲ
+            game.platforms.push(new Platform(WIDTH, 220));
+            game.obstacles.push(new Obstacle('spike', WIDTH + 60, MID_Y - 50, 45, 50));
+        } else {
+            // 基本の地上障害物
+            const h = 50 + Math.random() * 80;
+            game.obstacles.push(new Obstacle('block', WIDTH, GROUND_Y - h, 35, h));
+        }
+    }
+
+    if (game.frame % 150 === 0) {
+        game.platforms.push(new Platform(WIDTH, 160));
+    }
+}
+
+function update() {
+    if (!game.active) return;
+    ctx.clearRect(0, 0, WIDTH, HEIGHT);
+    
+    // 背景地面
+    ctx.fillStyle = 'rgba(255,255,255,0.02)';
+    ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
+
+    game.frame++;
+    game.speed += 0.0007;
+    game.score = Math.floor(game.frame / 6);
+    scoreEl.innerText = game.score;
+
+    spawnLogic();
+
+    game.platforms.forEach((p, i) => {
+        p.update(); p.draw();
+        if (p.x + p.w < 0) game.platforms.splice(i, 1);
+    });
+
+    game.obstacles.forEach((o, i) => {
+        o.update(); o.draw();
+        const p = player;
+        // 当たり判定の最適化
+        const hit = (p.x + 10 < o.x + o.w && p.x + p.w - 10 > o.x && p.y + 10 < o.y + o.h && p.y + p.h - 10 > o.y);
+        if (hit) endGame();
+        if (o.x + o.w < 0) game.obstacles.splice(i, 1);
+    });
+
+    player.update();
+    player.draw();
+    requestAnimationFrame(update);
+}
+
+function startGame() {
+    game = { active: true, speed: 7.5, frame: 0, score: 0, obstacles: [], platforms: [], keys: {} };
+    player = new Player();
+    document.getElementById('start-ui').style.display = 'none';
+    document.getElementById('game-over-ui').style.display = 'none';
+    update();
+}
+
+function endGame() {
+    game.active = false;
+    document.getElementById('final-score').innerText = game.score;
+    document.getElementById('game-over-ui').style.display = 'flex';
+}
+
+window.addEventListener('keydown', e => { game.keys[e.code] = true; if (e.code === 'Space') e.preventDefault(); });
+window.addEventListener('keyup', e => game.keys[e.code] = false);
+
+// プレビュー描画
+ctx.fillStyle = 'rgba(255,255,255,0.05)';
+ctx.fillRect(0, GROUND_Y, WIDTH, HEIGHT - GROUND_Y);
+player.draw();
+</script>
+
+</body>
+</html>
